@@ -1,0 +1,197 @@
+---
+title: "MODIS kd 490"
+author: "Gage Mele"
+date: "2025-07-18"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+This is an R Markdown document. Markdown is a simple formatting syntax for authoring HTML, PDF, and MS Word documents. For more details on using R Markdown see <http://rmarkdown.rstudio.com>.
+
+When you click the **Knit** button a document will be generated that includes both content as well as the output of any embedded R code chunks within the document. You can embed an R code chunk like this:
+
+```{r cars}
+summary(cars)
+```
+
+## Including Plots
+
+You can also embed plots, for example:
+
+```{r pressure, echo=FALSE}
+plot(pressure)
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.
+
+
+```{r}
+library(readr)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(viridis)
+library(viridisLite)
+library(ncdf4)
+library(raster)
+library(chron)
+library(sf)
+library(terra)
+library(RColorBrewer)
+library(lattice)
+library(lubridate)
+gc()
+```
+
+```{r}
+nc <- nc_open("C:/Users/gagem/OneDrive/Desktop/Corrine/PAR/AQUA_MODIS.20230102.L3m.DAY.PAR.x_par.nc") 
+names(nc$var)
+
+print(nc$var)  # Check variables (chlor_a, lat, lon, etc.)
+print(nc$att)  # Or check global attributes
+```
+
+
+```{r}
+# === Set parameters ===
+folder_path <- "C:/Users/gagem/OneDrive/Desktop/Corrine/PAR"  # <-- Change to your NetCDF folder
+
+#x= 	38.8125000, y= 22.8812500   
+
+target_lat <- 22.8812500                         # <-- Replace with your target latitude
+target_lon <- 38.8125000                         # <-- Replace with your target longitude
+variable_name <- "par"                  # <-- Replace with your variable name
+
+# === List all NetCDF files ===
+nc_files <- list.files(folder_path, pattern = "\\.nc$", full.names = TRUE)
+
+# === Initialize empty dataframe ===
+output_df <- data.frame(date = as.Date(character()),
+                        value = numeric(),
+                        stringsAsFactors = FALSE)
+
+# === Loop through files ===
+for (file in nc_files) {
+  nc <- nc_open(file)
+  
+  # Extract lat/lon variables
+  lats <- ncvar_get(nc, "lat")
+  lons <- ncvar_get(nc, "lon")
+  
+  # Find nearest lat/lon indices
+  lat_idx <- which.min(abs(lats - target_lat))
+  lon_idx <- which.min(abs(lons - target_lon))
+  
+  # Extract variable at location
+  var_data <- ncvar_get(nc, variable_name)
+  value <- var_data[lon_idx, lat_idx]
+
+  # Try to extract time from file (or fallback to filename)
+  if ("time" %in% names(nc$dim)) {
+    time_vals <- ncvar_get(nc, "time")
+    time_units <- ncatt_get(nc, "time", "units")$value
+    origin_date <- sub(".*since ", "", time_units)
+    date <- as.Date(time_vals[1], origin = origin_date)
+  } else {
+    # fallback: extract date from filename (assumes YYYYMMDD in name)
+    file_date <- gsub("[^0-9]", "", basename(file))
+    date <- tryCatch(as.Date(file_date, format = "%Y%m%d"),
+                     error = function(e) NA)
+  }
+
+  # Add to dataframe
+  output_df <- rbind(output_df, data.frame(date = date, value = value))
+  
+  nc_close(nc)
+}
+
+# === Result ===
+print(output_df)
+
+
+output_df$PAR<-(output_df$value*1000000)/24/60/60
+
+
+plot(output_df$date,output_df$PAR, type = "l")
+
+
+```
+
+```{r}
+write.csv(output_df, "PAR_Cori.csv")
+```
+
+
+```{r}
+SST<-read.csv("CRW_SST.csv")
+
+#goal pixel (MODIS PAR)
+#x= 	38.8125000, y= 22.8812500
+
+#Used pixel (CRW SST)
+#x=38.8250000          y= 22.8750000
+
+SST<-SST%>%
+  filter(longitude == 38.825 & latitude == 22.875)
+
+SST$date<-as.Date(SST$time)
+
+
+plot(SST$date,SST$CRW_SST, type = "l")
+
+```
+
+
+```{r}
+write.csv(SST, "SST_Cori.csv")
+```
+
+
+```{r}
+library(cowplot)
+library(patchwork)
+SST_plot<-ggplot()+
+  geom_line(data = SST, mapping = aes(x = date, y= CRW_SST))+
+  theme_cowplot()
+
+PAR_plot<-ggplot()+
+  geom_line(data = output_df, mapping =aes(x=date, y=PAR))+
+  theme_cowplot()
+
+SST_plot
+PAR_plot
+
+SST_plot/PAR_plot
+```
+
+```{r}
+SST$month<-format(SST$date, "%m")
+output_df$month<-format(output_df$date, "%m")
+SST$year<-format(SST$date, "%y")
+output_df$year<-format(output_df$date, "%y")
+
+SST_sept<-SST%>%
+  filter(month == "09" & year == "23")
+
+output_df_sept<-output_df%>%
+  filter(month == "09"& year == "23")
+
+SST_plot2<-ggplot()+
+  geom_line(data = SST_sept, mapping = aes(x = date, y= CRW_SST))+
+  theme_cowplot()
+
+PAR_plot2<-ggplot()+
+  geom_line(data = output_df_sept, mapping =aes(x=date, y=PAR))+
+  theme_cowplot()
+
+SST_plot2
+PAR_plot2
+
+SST_plot2/PAR_plot2
+```
+
